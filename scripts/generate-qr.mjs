@@ -15,8 +15,8 @@ try {
   process.exit(1)
 }
 
-if (parsedUrl.protocol !== 'https:' || !/^\/photos\/[^/]+\/?$/.test(parsedUrl.pathname)) {
-  console.error('QR URL must use HTTPS and follow /photos/EVENTCODE')
+if (parsedUrl.protocol !== 'https:' || !(parsedUrl.pathname === '/' || /^\/photos\/[^/]+\/?$/.test(parsedUrl.pathname))) {
+  console.error('QR URL must use HTTPS and point to the wedding home page or /photos/EVENTCODE')
   process.exit(1)
 }
 

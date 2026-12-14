@@ -300,11 +300,10 @@ function EventUploadPage() {
 
   const hasErrors = selectedPhotos.some((p) => p.status === 'error')
   const completedCount = selectedPhotos.filter((p) => p.status === 'success').length
-  const carouselPhotos = [
-    { src: weddingConfig.assets.polaroidLeft, alt: 'Cloyd and Cyrin together' },
-    { src: weddingConfig.heroPhotograph, alt: 'Cloyd and Cyrin on their wedding day' },
-    { src: weddingConfig.assets.polaroidRight, alt: 'Cloyd and Cyrin together' },
-  ]
+  const carouselPhotos = weddingConfig.assets.polaroidPhotos.map((src, index) => ({
+    src,
+    alt: `Cloyd and Cyrin photograph ${index + 1}`,
+  }))
   const [orbitAngle, setOrbitAngle] = useState(0)
   const dragStartRef = useRef(null)
   const dragMovedRef = useRef(false)
@@ -312,8 +311,8 @@ function EventUploadPage() {
   const orbitPendingRef = useRef(null)
   const orbitVelocityRef = useRef(0)
   const [isOrbitDragging, setIsOrbitDragging] = useState(false)
-  const baseAngles = [-120, 0, 120]
-  const movePhoto = (direction) => setOrbitAngle((current) => current - direction * 120)
+  const baseAngles = [-135, -45, 45, 135]
+  const movePhoto = (direction) => setOrbitAngle((current) => current - direction * 90)
   const rotateToPhoto = (index) => {
     const desired = -baseAngles[index]
     const turns = Math.round((orbitAngle - desired) / 360)
@@ -322,11 +321,13 @@ function EventUploadPage() {
   const orbitStyle = (index) => {
     const angle = ((baseAngles[index] + orbitAngle) * Math.PI) / 180
     const depth = Math.cos(angle)
-    const x = Math.sin(angle) * 76
-    const y = (1 - depth) * 7
+    // Give the rear cards a little more horizontal and vertical separation so
+    // every photo remains discoverable in the four-card orbit.
+    const x = Math.sin(angle) * 80
+    const y = (1 - depth) * 24
     const scale = 0.78 + ((depth + 1) / 2) * 0.22
     const rotateY = -Math.sin(angle) * 16
-    const rotateZ = [-13, -4, 12][index] + Math.sin(angle) * 2
+    const rotateZ = [-13, -5, 5, 13][index] + Math.sin(angle) * 2
     return {
       '--orbit-x': `${x}px`,
       '--orbit-y': `${y}px`,

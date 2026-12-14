@@ -21,7 +21,11 @@ export const weddingConfig = Object.freeze({
     floralBottomLeft: '/polaroid/floral-bottom-left.webp',
     ribbon: '/polaroid/burgundy-ribbon.webp',
     headingSwoosh: '/polaroid/heading-swoosh.webp',
-    polaroidLeft: '/polaroid/DSC01656.webp',
-    polaroidRight: '/polaroid/DSC02234.webp',
+    polaroidPhotos: [
+      '/polaroid/DSC02234.webp',
+      '/polaroid/DSC01656.webp',
+      '/polaroid/DSC02216.webp',
+      '/polaroid/DSC01633.webp',
+    ],
   },
 })
