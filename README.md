@@ -39,7 +39,7 @@ Keep the QR at least 5 cm wide, preserve its white margin, and test the printed 
 
 ## Private admin and LED control
 
-Set `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, and `DISPLAY_ACCESS_KEY` as server-only variables. Open `/admin` for the private dashboard. Pair the LED browser with `/display?displayKey=...`; the display key is not a Google credential.
+Set `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, and `DISPLAY_ACCESS_KEY` as server-only variables. Open `/admin` for the private dashboard. Pair the LED browser with `/ledDisplay?displayKey=...`; the display key is not a Google credential.
 
 The dashboard recursively lists image files in the configured wedding folder and writes `display-state.json` into that same folder. The display polls that state and supports welcome, single-photo, slideshow, and blackout modes.
 

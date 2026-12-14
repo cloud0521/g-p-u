@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, useParams, Link } from 'react-router-dom'
 import { weddingConfig } from './weddingConfig'
 import { createUploadSession, getUploadQuota, putToDrive } from './uploadApi'
 import LedDisplay from './LedDisplay'
-import Admin from './Admin'
+import Admin from './AdminMobileShell'
 import './App.css'
 
 const OwnerPortal = lazy(() => import('./OwnerPortal'))
@@ -623,7 +623,6 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<EventUploadPage />} />
-        <Route path="/display" element={<LedDisplay mode="welcome" />} />
         <Route path="/ledDisplay" element={<LedDisplay mode="welcome" />} />
         <Route path="/admin" element={<Admin />} />
         <Route path={`/photos/${weddingConfig.eventSlug}`} element={<EventUploadPage />} />

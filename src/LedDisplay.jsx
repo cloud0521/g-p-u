@@ -21,20 +21,45 @@ function MetallicArtwork({ className, src, alt = '' }) {
   return <span className={`display-artwork ${className}`} style={{ '--artwork': `url(${src})` }} role="img" aria-label={alt} />
 }
 
+function PhotoPresentation({ src, message = '' }) {
+  return <main className="display-shell display-photo-mode" aria-label="Wedding photograph display">
+    <img className="display-background" src={displayAssets.background} alt="" />
+    <div className="display-ambient" aria-hidden="true" />
+    <div className="display-satin display-satin-top"><img src={displayAssets.satinTop} alt="" /></div>
+    <div className="display-satin display-satin-bottom"><img src={displayAssets.satinBottom} alt="" /></div>
+    <div className="display-leaves display-leaves-top"><MetallicArtwork src={displayAssets.leavesTop} /></div>
+    <div className="display-leaves display-leaves-right"><MetallicArtwork src={displayAssets.leavesRight} /></div>
+    <div className="display-border" aria-hidden="true" />
+    <div className="display-photo-layout">
+      <div className="display-photo-stage"><div className="display-photo-frame"><img className="display-photo-image" src={src} alt="Wedding memory" /></div>{message && message !== '—' && <p className="display-photo-message">{message}</p>}</div>
+    </div>
+  </main>
+}
+
 export default function LedDisplay({ mode = 'welcome' }) {
   const [displayState, setDisplayState] = useState(null)
   const [slideIndex, setSlideIndex] = useState(0)
   const [photoUrl, setPhotoUrl] = useState('')
+  const [photoVisible, setPhotoVisible] = useState(false)
   const displayKey = new URLSearchParams(window.location.search).get('displayKey') || ''
   useEffect(() => {
     let active = true
     const poll = async () => { try { const response = await fetch('/api/display-state', { headers: { 'x-display-key': displayKey } }); if (response.ok && active) setDisplayState(await response.json()) } catch {} }
-    poll(); const timer = window.setInterval(poll, 5000); return () => { active = false; window.clearInterval(timer) }
+    poll(); const timer = window.setInterval(poll, 1500); return () => { active = false; window.clearInterval(timer) }
   }, [displayKey])
   const activeMode = displayState?.mode || mode
   const playlist = displayState?.playlistPhotoIds || []
   const orderedPlaylist = displayState?.shuffle ? [...playlist].sort((a, b) => String(a).localeCompare(String(b))) : playlist
   useEffect(() => { setSlideIndex(0) }, [displayState?.commandId, displayState?.mode])
+  useEffect(() => {
+    if (displayState?.mode !== 'photo' || !displayState?.activePhotoId) { setPhotoVisible(false); return undefined }
+    setPhotoVisible(true)
+  }, [displayState?.commandId, displayState?.mode, displayState?.activePhotoId])
+  useEffect(() => {
+    if (activeMode !== 'photo' || !photoVisible || !photoUrl) return undefined
+    const timer = window.setTimeout(() => setPhotoVisible(false), 8000)
+    return () => window.clearTimeout(timer)
+  }, [activeMode, photoVisible, photoUrl])
   useEffect(() => {
     if (activeMode !== 'slideshow' || displayState?.playbackStatus !== 'playing' || orderedPlaylist.length < 2) return undefined
     const timer = window.setInterval(() => setSlideIndex(index => (index + 1) % orderedPlaylist.length), Math.max(2000, Number(displayState?.intervalMs) || 5000))
@@ -48,7 +73,8 @@ export default function LedDisplay({ mode = 'welcome' }) {
     return () => { cancelled = true }
   }, [photoId, activeMode, displayKey])
   if (activeMode === 'blackout') return <main className="display-shell display-blackout" aria-label="LED wall black screen" />
-  if ((activeMode === 'photo' || activeMode === 'slideshow') && photoId && photoUrl) return <main className="display-shell display-photo-mode"><img className="display-photo-image" src={photoUrl} alt="Wedding memory"/><p className="display-photo-title">Through Your Eyes</p></main>
+  if (activeMode === 'slideshow' && photoId && photoUrl) return <PhotoPresentation src={photoUrl} message={displayState?.activePhotoMessage} />
+  if (activeMode === 'photo' && photoVisible && photoId && photoUrl) return <PhotoPresentation src={photoUrl} message={displayState?.activePhotoMessage} />
   return (
     <main className={`display-shell display-mode-${mode}`} aria-label="Cloyd and Cyrin wedding display">
       <img className="display-background" src={displayAssets.background} alt="" />
@@ -71,14 +97,16 @@ export default function LedDisplay({ mode = 'welcome' }) {
       <div className="display-leaves display-leaves-right"><MetallicArtwork src={displayAssets.leavesRight} /></div>
       <div className="display-border" aria-hidden="true" />
       <section className="display-branding">
-        <div className="display-logo-group">
-          <div className="display-monogram-wrap"><MetallicArtwork className="display-monogram" src={displayAssets.monogram} alt="C and C monogram" /></div>
-        </div>
-        <div className="display-text-group">
-          <p className="display-names">CLOYD &amp; CYRIN</p>
-          <p className="display-date">{new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${weddingConfig.weddingDate}T00:00:00Z`)).toUpperCase()}</p>
-          <OrnamentalDivider />
-        </div>
+        {activeMode === 'photo' && photoVisible && photoUrl ? null : <>
+          <div className="display-logo-group">
+            <div className="display-monogram-wrap"><MetallicArtwork className="display-monogram" src={displayAssets.monogram} alt="C and C monogram" /></div>
+          </div>
+          <div className="display-text-group">
+            <p className="display-names">CLOYD &amp; CYRIN</p>
+            <p className="display-date">{new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${weddingConfig.weddingDate}T00:00:00Z`)).toUpperCase()}</p>
+            <OrnamentalDivider />
+          </div>
+        </>}
       </section>
     </main>
   )
