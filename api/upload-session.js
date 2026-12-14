@@ -11,7 +11,11 @@ const reply = (res, status, body) => res.status(status).setHeader('Cache-Control
 async function token() {
   const response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: required('GOOGLE_CLIENT_ID'), client_secret: required('GOOGLE_CLIENT_SECRET'), refresh_token: required('GOOGLE_REFRESH_TOKEN'), grant_type: 'refresh_token' }) })
   const data = await response.json()
-  if (!response.ok || !data.access_token) throw new Error('Google Drive authorization is unavailable.')
+  if (!response.ok || !data.access_token) {
+    const reason = data.error_description || data.error || 'unknown OAuth error'
+    console.error('Google OAuth token exchange rejected:', reason)
+    throw new Error(`Google Drive authorization failed: ${reason}`)
+  }
   return data.access_token
 }
 
@@ -40,7 +44,10 @@ async function submissionFolder(accessToken, submissionId) {
 }
 
 async function createSession(accessToken, body) {
-  const size = Number(body.size); const contentType = clean(body.contentType, 100); const fileName = clean(body.fileName, 160)
+  const size = Number(body.size); const rawType = clean(body.contentType, 100).toLowerCase(); const fileName = clean(body.fileName, 160)
+  const extension = fileName.split('.').pop()?.toLowerCase()
+  const extensionTypes = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif' }
+  const contentType = extensionTypes[extension] || (rawType === 'image/jpg' ? 'image/jpeg' : rawType)
   if (!Number.isFinite(size) || size <= 0 || size > MAX_FILE_SIZE) throw new Error('Each photo must be 25 MB or smaller.')
   if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(contentType)) throw new Error('Unsupported image type.')
   if (!fileName) throw new Error('A file name is required.')
@@ -53,7 +60,7 @@ async function createSession(accessToken, body) {
   const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': contentType, 'X-Upload-Content-Length': String(size) }, body: JSON.stringify(metadata) })
   if (!response.ok) throw new Error('Google Drive could not create an upload session.')
   const location = response.headers.get('location'); if (!location) throw new Error('Google Drive returned no upload session.')
-  return { signedUrl: location }
+  return { signedUrl: location, contentType }
 }
 
 export default async function handler(req, res) {

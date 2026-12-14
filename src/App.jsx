@@ -215,7 +215,7 @@ function EventUploadPage() {
     const sessionId = sessionStorage.getItem('wedding-submission-id') || crypto.randomUUID()
     sessionStorage.setItem('wedding-submission-id', sessionId)
     const session = await createUploadSession({ file: photo.file, deviceId, submissionId: sessionId, guestName: guestName.trim(), message: message.trim() })
-    await putToDrive(session.signedUrl, photo.file)
+    await putToDrive(session.signedUrl, photo.file, undefined, session.contentType)
 
     setUploadedCount((count) => count + 1)
   }
