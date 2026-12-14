@@ -13,14 +13,31 @@ export async function getUploadQuota(deviceId) {
 }
 
 export function putToDrive(sessionUrl, file, onProgress, contentType = file.type || 'application/octet-stream') {
-  onProgress?.(0)
-  return fetch(sessionUrl, { method: 'PUT', body: file })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Google Drive storage upload failed (${response.status}).`)
-      onProgress?.(1)
+  const chunkSize = 1024 * 1024
+  let uploaded = 0
+  const uploadChunk = async () => {
+    if (uploaded >= file.size) return
+    const end = Math.min(uploaded + chunkSize, file.size)
+    const response = await fetch('/api/upload-chunk', {
+      method: 'PUT',
+      headers: {
+        'x-drive-session-url': sessionUrl,
+        'x-upload-start': String(uploaded),
+        'x-upload-end': String(end - 1),
+        'x-upload-total': String(file.size),
+      },
+      body: file.slice(uploaded, end),
     })
-    .catch((error) => {
-      if (error.message?.startsWith('Google Drive storage')) throw error
-      throw new Error('The photo upload was interrupted. Check the browser connection and try again.')
-    })
+    if (!response.ok && response.status !== 308) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(data.error || `Google Drive storage upload failed (${response.status}).`)
+    }
+    uploaded = end
+    onProgress?.(uploaded / file.size)
+    return uploadChunk()
+  }
+  return uploadChunk().catch((error) => {
+    if (error.message?.startsWith('Google Drive storage')) throw error
+    throw new Error(error.message || 'The photo upload was interrupted.')
+  })
 }
