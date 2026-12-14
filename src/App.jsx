@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, useParams, Link } from 'react-router-dom'
 import { weddingConfig } from './weddingConfig'
 import { createUploadSession, getUploadQuota, putToDrive } from './uploadApi'
 import LedDisplay from './LedDisplay'
-import Admin from './AdminMobileShell'
+import Admin from './AdminReview'
 import './App.css'
 
 const OwnerPortal = lazy(() => import('./OwnerPortal'))
