@@ -1,21 +1,29 @@
-# Wedding Guest Photo Upload
+# Cloyd & Cyrin Wedding Guest Photo Upload
 
-A standalone, mobile-first React and Supabase app for private wedding photo submissions.
+The guest photo upload uses the Polaroid Keepsakes React page, a secure Vercel serverless endpoint, and a private Google Drive folder. Guests never sign in and never receive Google credentials.
 
 ## Local development
 
-1. Copy `.env.example` to `.env` and add the Supabase project URL and anon key.
+1. Copy `.env.example` to `.env` and fill in the server-only Google variables.
 2. Install dependencies with `npm install`.
-3. Apply the database setup with `npx supabase db push --linked --include-all`.
-4. Deploy the function with `npx supabase functions deploy get-upload-url --use-api`.
-5. Start the app with `npm run dev`.
+3. Start the Vite app with `npm run dev`.
+
+The upload API is `POST /api/upload-session`. It creates a Google Drive resumable session, and the browser sends the original image directly to that session URL. Images are not compressed or routed through Vercel.
+
+## Google Cloud and Drive setup
+
+1. In Google Cloud Console, enable **Google Drive API** and configure the OAuth consent screen.
+2. Create an OAuth 2.0 **Web application** client. Add `http://localhost:5173` as an authorized JavaScript origin while testing.
+3. Authorize the Google account that owns the wedding folder and request the narrow `https://www.googleapis.com/auth/drive.file` scope. Exchange the authorization code for an offline refresh token; store that refresh token only in Vercel.
+4. Create a private Drive folder named `Cloyd & Cyrin — Wedding Memories`, copy its folder ID from the URL, and set it as `GOOGLE_DRIVE_FOLDER_ID`.
+5. Add the Google variables from `.env.example` to Vercel Production. Use a production OAuth consent configuration, not a temporary test-only account.
 
 ## Production checklist
 
 - Import the GitHub repository into Vercel and keep the detected Vite settings.
-- Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Vercel Project Settings → Environment Variables.
+- Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `GOOGLE_DRIVE_FOLDER_ID`, and `GOOGLE_WEDDING_BUDGET_BYTES` in Vercel Project Settings → Environment Variables. Never prefix these with `VITE_`.
 - Deploy; `vercel.json` provides the SPA fallback required by `/photos/EVENTCODE` links.
-- Test selection, compression, upload, retry, and the five-photo limit on iOS Safari and Android Chrome.
+- Test original-quality selection, upload, retry, and the five-photo limit on iOS Safari and Android Chrome.
 - Use the final HTTPS event URL when generating the QR.
 - Print a short URL below the QR as a fallback.
 
@@ -29,21 +37,9 @@ npm run qr -- https://your-domain.com/photos/EVENTCODE wedding-qr.svg
 
 Keep the QR at least 5 cm wide, preserve its white margin, and test the printed proof from several phones before the wedding.
 
-## Owner portal
+## Storage and Supabase note
 
-Owners sign in at `/photos/EVENTCODE/owner` using the event code and private owner password. Passwords are never stored in plaintext: only salted hashes appear in the database. Owner sessions expire after seven days, can be revoked by signing out, and repeated failed attempts trigger a 15-minute lockout.
+The API validates file type/size, applies a best-effort IP rate limit, checks the configurable 8 GB wedding budget, creates unique submission folders, and stores guest metadata in Drive file descriptions/app properties. Without a database, simultaneous requests can race slightly when enforcing the budget.
 
-After signing in, an owner can view, approve, hide, delete, individually download, or ZIP-download their wedding photos.
-
-## Create a wedding
-
-Use one command. It creates and applies a migration containing both the event and its owner password hash:
-
-```powershell
-npm run event:create -- --code "AB7K2" --couple "Bride & Groom" --date 2026-12-20
-```
-
-The command prints the event code, owner URL, and generated owner password. Save the password immediately and give it privately to the owner. The plaintext password is never written to the migration or repository.
-
-Do not edit `seed_demo_event.sql` for new weddings; it only preserves the original demo event.
+The guest upload path no longer calls Supabase Edge Functions, Supabase Storage, or Supabase database tables. The legacy owner portal and its Supabase integration remain until the owner gallery is migrated to Drive separately.
 # g-p-u

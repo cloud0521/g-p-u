@@ -1,0 +1,27 @@
+export const weddingConfig = Object.freeze({
+  coupleNames: 'Cloyd & Cyrin',
+  weddingDate: '2027-05-22',
+  eventSlug: 'cloyd-and-cyrin',
+  heading: 'Through Your Eyes',
+  description: 'Every photo tells a part of our story. Share yours with us!',
+  footer: 'Dreamz Invites',
+  monogram: 'C&C',
+  monogramImage: '/cinematic/rose-gold-monogram.webp',
+  // Existing printed QR links remain valid; both route to this single wedding.
+  supabaseEventCode: 'C&C2027',
+  legacyEventCodes: ['C&C2026', 'C&C2027', 'cloyd-and-cyrin'],
+  heroPhotograph: '/cinematic/couple-hero.webp',
+  assets: {
+    burgundyTexture: '/cinematic/burgundy-texture.webp',
+    divider: '/cinematic/divider.webp',
+    satinTop: '/cinematic/satin-wave-top.webp',
+    satinBottom: '/cinematic/satin-wave-bottom.webp',
+    ivoryPaper: '/polaroid/ivory-paper.webp',
+    floralTopRight: '/polaroid/floral-top-right.webp',
+    floralBottomLeft: '/polaroid/floral-bottom-left.webp',
+    ribbon: '/polaroid/burgundy-ribbon.webp',
+    headingSwoosh: '/polaroid/heading-swoosh.webp',
+    polaroidLeft: '/polaroid/DSC01656.webp',
+    polaroidRight: '/polaroid/DSC02234.webp',
+  },
+})

@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { BrowserRouter, Routes, Route, useParams, Link } from 'react-router-dom'
-import { supabase } from './supabaseClient'
+import { weddingConfig } from './weddingConfig'
+import { createUploadSession, getUploadQuota, putToDrive } from './uploadApi'
+import './App.css'
 
 const OwnerPortal = lazy(() => import('./OwnerPortal'))
 
@@ -33,19 +35,8 @@ async function getFunctionError(fnData, fnError, fallback) {
   return detail || fnError?.message || fallback
 }
 
-// 1. Root component when no event code is provided
-function HomeLanding() {
-  return (
-    <div style={styles.container}>
-      <div style={styles.card}>
-        <h1 style={styles.title}>Wedding Memories</h1>
-        <p style={styles.subtitle}>Please scan the QR code provided at the wedding venue to share your photos.</p>
-        <Link to="/photos/DEMO2026" style={styles.demoButton}>
-          Test Demo Event (DEMO2026)
-        </Link>
-      </div>
-    </div>
-  )
+function CameraIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M4 7.5h3l1.4-2h7.2l1.4 2h3A1.5 1.5 0 0 1 21.5 9v9A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z" stroke="currentColor" strokeWidth="1.5"/><circle cx="12" cy="13" r="3.5" stroke="currentColor" strokeWidth="1.5"/></svg>
 }
 
 function NotFound() {
@@ -121,74 +112,49 @@ async function compressImage(file) {
 
 // 2. Event Validation & Mobile Upload Page
 function EventUploadPage() {
-  const { eventCode } = useParams()
-  const [loading, setLoading] = useState(true)
-  const [eventData, setEventData] = useState(null)
-  const [errorMsg, setErrorMsg] = useState('')
+  const { eventCode: routeEventCode } = useParams()
+  const [backendNotice, setBackendNotice] = useState('')
+  const [uploadStage, setUploadStage] = useState('landing')
   const [isProcessing, setIsProcessing] = useState(false)
 
   // Upload progress & state
   const [isUploading, setIsUploading] = useState(false)
-  const [isSubmitted, setIsSubmitted] = useState(false)
 
   // Guest inputs & photo state
   const [guestName, setGuestName] = useState('')
   const [message, setMessage] = useState('')
   const [selectedPhotos, setSelectedPhotos] = useState([])
   const [deviceId] = useState(getDeviceId)
-  const [uploadedCount, setUploadedCount] = useState(0)
+  const [uploadedCount, setUploadedCount] = useState(null)
   
   const fileInputRef = useRef(null)
-  const MAX_FILE_SIZE_MB = 20
+  const MAX_FILE_SIZE_MB = 25
   const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
   useEffect(() => {
-    async function validateEvent() {
-      if (!eventCode) {
-        setErrorMsg('No event code provided.')
-        setLoading(false)
-        return
-      }
+    if (uploadStage !== 'review') return undefined
+    let cancelled = false
 
-      try {
-        const { data, error } = await supabase
-          .from('events')
-          .select('*')
-          .eq('event_code', eventCode.toUpperCase())
-          .single()
-
-        if (error || !data) {
-          setErrorMsg('This wedding event could not be found.')
-        } else if (!data.upload_enabled) {
-          setErrorMsg('Photo uploads for this wedding are currently closed.')
-        } else {
-          const { data: quotaData, error: quotaError } = await supabase.functions.invoke('get-upload-url', {
-            body: { event_code: data.event_code, device_id: deviceId, action: 'quota' },
-          })
-
-          if (quotaError || typeof quotaData?.uploaded_count !== 'number') {
-            throw new Error(await getFunctionError(quotaData, quotaError, 'Unable to check your photo allowance.'))
-          }
-
-          setUploadedCount(quotaData.uploaded_count)
-          setEventData(data)
-        }
-      } catch (err) {
-        setErrorMsg(err.message || 'An unexpected error occurred while loading the event.')
-      } finally {
-        setLoading(false)
-      }
+    async function loadUploadAllowance() {
+      const quotaData = await getUploadQuota(deviceId)
+      if (cancelled) return
+      setUploadedCount(quotaData.uploaded_count)
+      setBackendNotice('')
     }
 
-    validateEvent()
-  }, [deviceId, eventCode])
+    loadUploadAllowance().catch((error) => {
+      if (!cancelled) setBackendNotice(error.message || 'Photo sharing is temporarily unavailable.')
+    })
+
+    return () => { cancelled = true }
+  }, [deviceId, routeEventCode, uploadStage])
 
   const handleFileSelect = async (e) => {
     const files = Array.from(e.target.files)
     if (!files.length) return
 
     const pendingSelections = selectedPhotos.filter((photo) => photo.status !== 'success').length
-    const availableSlots = MAX_PHOTOS_PER_DEVICE - uploadedCount - pendingSelections
+    const availableSlots = MAX_PHOTOS_PER_DEVICE - (uploadedCount ?? 0) - pendingSelections
 
     if (files.length > availableSlots) {
       alert(availableSlots > 0
@@ -213,22 +179,22 @@ function EventUploadPage() {
       }
 
       try {
-        const compressedFile = await compressImage(file)
         validNewPhotos.push({
           id: crypto.randomUUID(),
-          file: compressedFile,
-          previewUrl: URL.createObjectURL(compressedFile),
+          file,
+          previewUrl: URL.createObjectURL(file),
           status: 'idle',
           errorMsg: null,
         })
       } catch (err) {
         console.error('Compression error:', err)
-        alert(`Could not process "${file.name}". HEIC support varies by phone browser; try sharing it as JPEG if needed.`)
+        alert(`Could not prepare "${file.name}" for upload.`)
       }
     }
 
     if (validNewPhotos.length > 0) {
       setSelectedPhotos((prev) => [...prev, ...validNewPhotos])
+      setUploadStage('review')
     }
     
     setIsProcessing(false)
@@ -246,58 +212,10 @@ function EventUploadPage() {
   }
 
   const uploadSinglePhoto = async (photo) => {
-    const { data: fnData, error: fnError } = await supabase.functions.invoke('get-upload-url', {
-      body: {
-        event_code: eventData.event_code,
-        file_name: photo.file.name,
-        content_type: photo.file.type,
-        device_id: deviceId,
-        guest_name: guestName.trim() || null,
-        message: message.trim() || null,
-      },
-    })
-
-    if (fnError || !fnData?.signedUrl) {
-      throw new Error(await getFunctionError(fnData, fnError, 'Failed to get secure upload authorization.'))
-    }
-    const photoId = fnData.photo_id
-
-    try {
-      const uploadRes = await fetch(fnData.signedUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': photo.file.type },
-        body: photo.file,
-      })
-
-      if (!uploadRes.ok) {
-        let detail = ''
-        try {
-          const errorBody = await uploadRes.json()
-          detail = errorBody?.message || errorBody?.error || ''
-        } catch {
-          // Keep the friendly fallback when Storage does not return JSON.
-        }
-        throw new Error(detail ? `Storage upload failed: ${detail}` : 'Storage upload failed. Please try again.')
-      }
-
-      const { data: completeData, error: completeError } = await supabase.functions.invoke('get-upload-url', {
-        body: {
-          action: 'complete', event_code: eventData.event_code,
-          device_id: deviceId, photo_id: photoId,
-        },
-      })
-      if (completeError || !completeData?.completed) {
-        throw new Error(await getFunctionError(completeData, completeError, 'Unable to finalize this photo.'))
-      }
-    } catch (error) {
-      await supabase.functions.invoke('get-upload-url', {
-        body: {
-          action: 'cancel', event_code: eventData.event_code,
-          device_id: deviceId, photo_id: photoId,
-        },
-      })
-      throw error
-    }
+    const sessionId = sessionStorage.getItem('wedding-submission-id') || crypto.randomUUID()
+    sessionStorage.setItem('wedding-submission-id', sessionId)
+    const session = await createUploadSession({ file: photo.file, deviceId, submissionId: sessionId, guestName: guestName.trim(), message: message.trim() })
+    await putToDrive(session.signedUrl, photo.file)
 
     setUploadedCount((count) => count + 1)
   }
@@ -312,6 +230,7 @@ function EventUploadPage() {
     }
 
     setIsUploading(true)
+    setUploadStage('uploading')
 
     for (let i = 0; i < pendingPhotos.length; i++) {
       const photo = pendingPhotos[i]
@@ -328,6 +247,7 @@ function EventUploadPage() {
         )
       } catch (err) {
         console.error(`Upload error for photo ${photo.file.name}:`, err)
+        setBackendNotice(err.message || 'This photo could not be shared. Please try again.')
         setSelectedPhotos((prev) =>
           prev.map((p) => (p.id === photo.id ? { ...p, status: 'error', errorMsg: err.message } : p))
         )
@@ -341,7 +261,9 @@ function EventUploadPage() {
         const allSuccessful = currentPhotos.length > 0 && currentPhotos.every((p) => p.status === 'success')
         if (allSuccessful) {
           currentPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl))
-          setIsSubmitted(true)
+          setUploadStage('success')
+        } else {
+          setUploadStage('review')
         }
         return currentPhotos
       })
@@ -349,131 +271,280 @@ function EventUploadPage() {
   }
 
   const handleUploadMore = () => {
+    selectedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl))
     setSelectedPhotos([])
     setGuestName('')
     setMessage('')
-    setIsSubmitted(false)
+    setBackendNotice('')
+    setUploadStage('landing')
   }
 
-  if (loading) {
-    return (
-      <div style={styles.container}>
-        <div style={styles.card}>
-          <p style={styles.loadingText}>Loading celebration...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (errorMsg) {
-    return (
-      <div style={styles.container}>
-        <div style={styles.card}>
-          <div style={styles.heartIcon}>♡</div>
-          <h2 style={styles.errorTitle}>Notice</h2>
-          <p style={styles.errorText}>{errorMsg}</p>
-        </div>
-      </div>
-    )
+  const handleBackToLanding = () => {
+    if (isUploading) return
+    selectedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl))
+    setSelectedPhotos([])
+    setGuestName('')
+    setMessage('')
+    setBackendNotice('')
+    setUploadStage('landing')
   }
 
   const hasErrors = selectedPhotos.some((p) => p.status === 'error')
   const completedCount = selectedPhotos.filter((p) => p.status === 'success').length
+  const carouselPhotos = [
+    { src: weddingConfig.assets.polaroidLeft, alt: 'Cloyd and Cyrin together' },
+    { src: weddingConfig.heroPhotograph, alt: 'Cloyd and Cyrin on their wedding day' },
+    { src: weddingConfig.assets.polaroidRight, alt: 'Cloyd and Cyrin together' },
+  ]
+  const [orbitAngle, setOrbitAngle] = useState(0)
+  const dragStartRef = useRef(null)
+  const dragMovedRef = useRef(false)
+  const orbitFrameRef = useRef(null)
+  const orbitPendingRef = useRef(null)
+  const orbitVelocityRef = useRef(0)
+  const [isOrbitDragging, setIsOrbitDragging] = useState(false)
+  const baseAngles = [-120, 0, 120]
+  const movePhoto = (direction) => setOrbitAngle((current) => current - direction * 120)
+  const rotateToPhoto = (index) => {
+    const desired = -baseAngles[index]
+    const turns = Math.round((orbitAngle - desired) / 360)
+    setOrbitAngle(desired + turns * 360)
+  }
+  const orbitStyle = (index) => {
+    const angle = ((baseAngles[index] + orbitAngle) * Math.PI) / 180
+    const depth = Math.cos(angle)
+    const x = Math.sin(angle) * 76
+    const y = (1 - depth) * 7
+    const scale = 0.78 + ((depth + 1) / 2) * 0.22
+    const rotateY = -Math.sin(angle) * 16
+    const rotateZ = [-13, -4, 12][index] + Math.sin(angle) * 2
+    return {
+      '--orbit-x': `${x}px`,
+      '--orbit-y': `${y}px`,
+      '--orbit-z': `${depth * 36}px`,
+      '--orbit-scale': scale,
+      '--orbit-rotate-y': `${rotateY}deg`,
+      '--orbit-rotate-z': `${rotateZ}deg`,
+      zIndex: Math.round((depth + 1) * 100),
+      opacity: 0.72 + ((depth + 1) / 2) * 0.28,
+    }
+  }
+  const queueOrbitAngle = (nextAngle) => {
+    orbitPendingRef.current = nextAngle
+    if (orbitFrameRef.current) return
+    orbitFrameRef.current = requestAnimationFrame(() => {
+      setOrbitAngle(orbitPendingRef.current)
+      orbitFrameRef.current = null
+    })
+  }
+  const handleCarouselPointerDown = (event) => {
+    dragStartRef.current = { x: event.clientX, y: event.clientY, angle: orbitAngle, time: performance.now() }
+    orbitVelocityRef.current = 0
+    setIsOrbitDragging(true)
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+  }
+  const handleCarouselPointerMove = (event) => {
+    if (!dragStartRef.current) return
+    const dx = event.clientX - dragStartRef.current.x
+    if (Math.abs(dx) > 8) {
+      dragMovedRef.current = true
+      event.preventDefault()
+      const elapsed = Math.max(16, performance.now() - dragStartRef.current.time)
+      orbitVelocityRef.current = (dx / elapsed) * 0.18
+      queueOrbitAngle(dragStartRef.current.angle + dx * 0.72)
+    }
+  }
+  const handleCarouselPointerUp = (event) => {
+    if (!dragStartRef.current) return
+    const dx = event.clientX - dragStartRef.current.x
+    if (orbitFrameRef.current) {
+      cancelAnimationFrame(orbitFrameRef.current)
+      orbitFrameRef.current = null
+    }
+    const currentAngle = orbitPendingRef.current ?? orbitAngle
+    orbitPendingRef.current = null
+    const momentumAngle = currentAngle + orbitVelocityRef.current * 80
+    const snappedAngle = Math.round(momentumAngle / 120) * 120
+    setOrbitAngle(Math.abs(dx) > 48 ? snappedAngle : Math.round(currentAngle / 120) * 120)
+    dragStartRef.current = null
+    setIsOrbitDragging(false)
+    window.setTimeout(() => { dragMovedRef.current = false }, 0)
+  }
+
+  if (uploadStage !== 'landing') {
+    if (uploadStage === 'success') {
+      return (
+        <div className="keepsake-upload-screen keepsake-success-screen">
+          <img className="upload-screen-monogram" src={weddingConfig.monogramImage} alt={weddingConfig.monogram} />
+          <p className="upload-screen-kicker">CLOYD &amp; CYRIN</p>
+          <h1>Memories Received!</h1>
+          <p className="success-message">Thank you for sharing these beautiful moments with us. Every photograph is a memory we will treasure forever.</p>
+          <p className="success-signature">With love, Cloyd &amp; Cyrin.</p>
+          <div className="success-actions">
+            <button type="button" className="keepsake-button" onClick={handleUploadMore}><CameraIcon /> Share More Photos</button>
+            <button type="button" className="keepsake-secondary" onClick={handleBackToLanding}>Return to Home</button>
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div className="keepsake-upload-screen">
+        <button type="button" className="keepsake-back" onClick={handleBackToLanding} disabled={isUploading}>← Back</button>
+        <header className="upload-screen-header">
+          <img className="upload-screen-monogram" src={weddingConfig.monogramImage} alt={weddingConfig.monogram} />
+          <p className="upload-screen-kicker">CLOYD &amp; CYRIN</p>
+          <h1>Your Keepsakes</h1>
+          <p>{selectedPhotos.length} photo{selectedPhotos.length === 1 ? '' : 's'} selected</p>
+        </header>
+        <input type="file" ref={fileInputRef} onChange={handleFileSelect} multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" className="visually-hidden" aria-label="Choose wedding photos" />
+        <form onSubmit={handleShareClick} className="keepsake-review-form">
+          <div className="keepsake-photo-grid">
+            {selectedPhotos.map((photo) => (
+              <figure key={photo.id} className="review-polaroid">
+                <img src={photo.previewUrl} alt="Selected wedding photo" draggable="false" />
+                {photo.status === 'uploading' && <figcaption>Sharing…</figcaption>}
+                {photo.status === 'success' && <figcaption className="review-success">✓ Shared</figcaption>}
+                {photo.status === 'error' && <figcaption className="review-error">Failed — retry</figcaption>}
+                {(photo.status === 'idle' || photo.status === 'error') && !isUploading && <button type="button" className="review-remove" onClick={() => handleRemovePhoto(photo.id)} aria-label="Remove photo">×</button>}
+              </figure>
+            ))}
+          </div>
+          {!isUploading && selectedPhotos.length < MAX_PHOTOS_PER_DEVICE && (
+            <button type="button" className="review-add" onClick={() => fileInputRef.current?.click()}>+ Add Photos</button>
+          )}
+          {backendNotice && <p className="review-notice" role="status">{backendNotice}</p>}
+          {isUploading && <p className="review-progress" role="status">Sharing {completedCount} of {selectedPhotos.length} photos…</p>}
+          <input type="text" placeholder="Your name · optional" value={guestName} onChange={(e) => setGuestName(e.target.value)} disabled={isUploading} className="review-input" />
+          <textarea placeholder="A note for the couple · optional" value={message} onChange={(e) => setMessage(e.target.value)} disabled={isUploading} rows={3} className="review-input review-message" />
+          <button type="submit" className="keepsake-button review-submit" disabled={isProcessing || isUploading || selectedPhotos.length === 0 || completedCount === selectedPhotos.length}>
+            <CameraIcon /> {hasErrors ? 'Retry Failed Photos' : isUploading ? `Sharing… ${completedCount} of ${selectedPhotos.length}` : 'Send Photos'}
+          </button>
+        </form>
+      </div>
+    )
+  }
 
   return (
-    <div style={styles.container}>
-      <div style={styles.card}>
-        <div style={styles.heartIcon}>♡</div>
-        <h1 style={styles.coupleNames}>{eventData.couple_names}</h1>
-        <p style={styles.subtitle}>SHARE THE MOMENTS</p>
+    <div className="keepsake-page">
+      <input type="file" ref={fileInputRef} onChange={handleFileSelect} multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" className="visually-hidden" aria-label="Choose wedding photos" />
+      <img className="floral floral-top-right" src={weddingConfig.assets.floralTopRight} alt="" />
+      <img className="floral floral-bottom-left" src={weddingConfig.assets.floralBottomLeft} alt="" />
+      <header className="keepsake-branding">
+        <img className="keepsake-monogram" src={weddingConfig.monogramImage} alt={weddingConfig.monogram} />
+        <p className="keepsake-names">{weddingConfig.coupleNames}</p>
+        <p className="keepsake-date">{new Intl.DateTimeFormat('en', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${weddingConfig.weddingDate}T00:00:00Z`))}</p>
+      </header>
+      <section className={`polaroid-collage${isOrbitDragging ? ' is-orbit-dragging' : ''}`} aria-label="Cloyd and Cyrin photographs" tabIndex="0" onKeyDown={(event) => { if (event.key === 'ArrowLeft') movePhoto(-1); if (event.key === 'ArrowRight') movePhoto(1) }} onPointerDown={handleCarouselPointerDown} onPointerMove={handleCarouselPointerMove} onPointerUp={handleCarouselPointerUp} onPointerCancel={handleCarouselPointerUp}>
+        <img className="ribbon" src={weddingConfig.assets.ribbon} alt="" />
+        {carouselPhotos.map((photo, index) => {
+          const angle = ((baseAngles[index] + orbitAngle) % 360 + 360) % 360
+          const isCenter = angle < 30 || angle > 330
+          return <figure key={photo.src} className={`polaroid orbit-photo orbit-photo-${index}`} onClick={() => !dragMovedRef.current && !isCenter && rotateToPhoto(index)} style={orbitStyle(index)}>
+            <img src={photo.src} alt={photo.alt} draggable="false" loading={isCenter ? 'eager' : 'lazy'} />
+            {isCenter && <span className="polaroid-heart" aria-hidden="true">♥</span>}
+          </figure>
+        })}
+      </section>
+      <p className="swipe-instruction" aria-hidden="true">‹ Swipe to explore ›</p>
+      <main className="keepsake-content">
+          <h1><span>Through</span><span>Your Eyes</span></h1>
+          <img className="heading-swoosh" src={weddingConfig.assets.headingSwoosh} alt="" />
 
-        {isSubmitted ? (
-          <div style={styles.successContainer}>
-            <h2 style={styles.successTitle}>Thank You!</h2>
-            <p style={styles.successText}>
+        {false ? (
+          <div className="cinematic-success">
+            <div className="success-heart">♡</div>
+            <h2>Thank You</h2>
+            <p>
               {selectedPhotos.length} photo{selectedPhotos.length === 1 ? '' : 's'} lovingly shared with the couple.
             </p>
             {uploadedCount < MAX_PHOTOS_PER_DEVICE && (
               <button
                 type="button"
                 onClick={handleUploadMore}
-                style={styles.shareButton}
+                className="metal-button"
               >
-                SHARE ANOTHER PHOTO
+                <CameraIcon /> Share More Photos
               </button>
             )}
           </div>
         ) : (
           <>
-            <p style={styles.instruction}>
-              {uploadedCount >= MAX_PHOTOS_PER_DEVICE
-                ? 'Thank you — this phone has shared all 5 of its moments.'
-                : `We'd love to see the celebration through your eyes. ${MAX_PHOTOS_PER_DEVICE - uploadedCount} photo${MAX_PHOTOS_PER_DEVICE - uploadedCount === 1 ? '' : 's'} remaining on this phone.`}
-            </p>
-
-            <form onSubmit={handleShareClick} style={styles.form}>
+            <p className="content-description">{weddingConfig.description}</p>
+            {!false ? (
+              <button type="button" className="keepsake-button landing-button" onClick={() => fileInputRef.current?.click()}>
+                <CameraIcon /> Share Your Photos
+              </button>
+            ) : (
+              <>
+                <p className={`quota-note${backendNotice ? ' quota-error' : ''}`} role={backendNotice ? 'status' : undefined}>
+                  {backendNotice || (uploadedCount === null
+                    ? 'Checking this phone’s sharing allowance…'
+                    : uploadedCount < MAX_PHOTOS_PER_DEVICE
+                      ? `${MAX_PHOTOS_PER_DEVICE - uploadedCount} photo${MAX_PHOTOS_PER_DEVICE - uploadedCount === 1 ? '' : 's'} remaining on this phone`
+                      : 'This phone has shared all 5 photos')}
+                </p>
+                <form onSubmit={handleShareClick} className="upload-form">
               <input
                 type="file"
                 ref={fileInputRef}
                 onChange={handleFileSelect}
                 multiple
                 accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
-                style={{ display: 'none' }}
+                className="visually-hidden"
+                aria-label="Choose wedding photos"
               />
 
               {selectedPhotos.length === 0 ? (
-                <div
-                  style={styles.addPhotosBox}
-                  onClick={() => !isProcessing && uploadedCount < MAX_PHOTOS_PER_DEVICE && fileInputRef.current?.click()}
-                >
-                  <span style={styles.addPhotosText}>
-                    {isProcessing ? 'PROCESSING PHOTOS...' : uploadedCount >= MAX_PHOTOS_PER_DEVICE ? '5 PHOTOS SHARED' : '+ ADD PHOTOS'}
-                  </span>
-                  <span style={styles.subtextInstruction}>Up to 5 photos from each phone</span>
+                <div className="empty-upload">
+                  <button type="button" className="keepsake-button" disabled={isProcessing || uploadedCount >= MAX_PHOTOS_PER_DEVICE} onClick={() => fileInputRef.current?.click()}>
+                    <CameraIcon /> {isProcessing ? 'Preparing Photos…' : 'Choose Photos'}
+                  </button>
+                  <span className="upload-hint">Choose up to five photos from this phone</span>
                 </div>
               ) : (
-                <div>
-                  <div style={styles.previewHeader}>
-                    <span style={styles.previewCount}>
+                <div className="selected-upload">
+                  <div className="preview-header">
+                    <span className="preview-count">
                       {completedCount} of {selectedPhotos.length} uploaded
                     </span>
-                    {uploadedCount + selectedPhotos.filter((photo) => photo.status !== 'success').length < MAX_PHOTOS_PER_DEVICE && !isProcessing && !isUploading && (
+                    {(uploadedCount ?? 0) + selectedPhotos.filter((photo) => photo.status !== 'success').length < MAX_PHOTOS_PER_DEVICE && !isProcessing && !isUploading && (
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        style={styles.addMoreButton}
+                        className="add-more-button"
                       >
                         + Add More
                       </button>
                     )}
                   </div>
-                  <div style={styles.progressTrack} aria-label={`${completedCount} of ${selectedPhotos.length} photos uploaded`}>
+                  <div className="progress-track" aria-label={`${completedCount} of ${selectedPhotos.length} photos uploaded`}>
                     <div
                       style={{
-                        ...styles.progressFill,
+                        background: 'linear-gradient(90deg, #b87968, #f2d4bd)', height: '100%', borderRadius: 999,
                         width: `${selectedPhotos.length ? (completedCount / selectedPhotos.length) * 100 : 0}%`,
                       }}
                     />
                   </div>
 
-                  <div style={styles.thumbnailGrid}>
+                  <div className="thumbnail-grid">
                     {selectedPhotos.map((photo) => (
-                      <div key={photo.id} style={styles.thumbnailContainer}>
-                        <img src={photo.previewUrl} alt="Preview" style={styles.thumbnailImage} />
+                      <div key={photo.id} className="thumbnail-container">
+                        <img src={photo.previewUrl} alt="Photo preview" />
 
                         {photo.status === 'uploading' && (
-                          <div style={styles.overlayUploading}>
-                            <span style={styles.overlayText}>Uploading...</span>
+                          <div className="photo-overlay">
+                            <span>Sharing…</span>
                           </div>
                         )}
                         {photo.status === 'success' && (
-                          <div style={styles.overlaySuccess}>
-                            <span style={styles.overlayText}>✓</span>
+                          <div className="photo-overlay photo-success">
+                            <span>✓</span>
                           </div>
                         )}
                         {photo.status === 'error' && (
-                          <div style={styles.overlayError} title={photo.errorMsg}>
-                            <span style={styles.overlayText}>Failed</span>
+                          <div className="photo-overlay photo-error" title={photo.errorMsg}>
+                            <span>Failed</span>
                           </div>
                         )}
 
@@ -481,7 +552,7 @@ function EventUploadPage() {
                           <button
                             type="button"
                             onClick={() => handleRemovePhoto(photo.id)}
-                            style={styles.removeButton}
+                            className="remove-button"
                             title="Remove photo"
                           >
                             ×
@@ -490,52 +561,50 @@ function EventUploadPage() {
                       </div>
                     ))}
                   </div>
-                  {isProcessing && <p style={styles.processingText}>Optimizing new photos...</p>}
+                  {isProcessing && <p className="processing-copy">Preparing your photos…</p>}
                 </div>
               )}
 
-              <div style={styles.inputGroup}>
+              <div className="input-group">
                 <input
                   type="text"
-                  placeholder="Your name (Optional)"
+                  placeholder="Your name · optional"
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   disabled={isUploading}
-                  style={styles.input}
+                  className="guest-input"
                 />
               </div>
 
-              <div style={styles.inputGroup}>
+              <div className="input-group">
                 <textarea
-                  placeholder="Add a short message to the couple (Optional)"
+                  placeholder="A note for the couple · optional"
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   disabled={isUploading}
                   rows={2}
-                  style={styles.textarea}
+                  className="guest-input guest-message"
                 />
               </div>
 
-              <button
-                type="submit"
-                disabled={isProcessing || selectedPhotos.length === 0 || completedCount === selectedPhotos.length}
-                style={{
-                  ...styles.shareButton,
-                  opacity: completedCount === selectedPhotos.length && selectedPhotos.length > 0 ? 0.6 : 1,
-                }}
-              >
+              <button type="submit" className="keepsake-button" disabled={isProcessing || selectedPhotos.length === 0 || completedCount === selectedPhotos.length}>
+                <CameraIcon />
                 {isUploading
-                  ? 'SHARING...'
+                  ? `Sharing your memories… ${completedCount} of ${selectedPhotos.length}`
                   : hasErrors
-                  ? 'RETRY FAILED UPLOADS'
+                  ? 'Retry Failed Photos'
                   : completedCount > 0 && completedCount === selectedPhotos.length
-                  ? 'UPLOADED SUCCESSFULLY'
-                  : 'SHARE PHOTOS'}
+                  ? 'Photos Shared'
+                  : 'Share Your Photos'}
               </button>
-            </form>
+                </form>
+              </>
+            )}
           </>
         )}
-      </div>
+        </main>
+        <div className="keepsake-features"><span><CameraIcon /> Candid Moments</span><i /><span>♡ Special Memories</span><i /><span>♧ From Our Guests</span></div>
+        <footer className="keepsake-footer"><span>✧ Powered by <strong>{weddingConfig.footer}</strong></span></footer>
     </div>
   )
 }
@@ -545,7 +614,8 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<HomeLanding />} />
+        <Route path="/" element={<EventUploadPage />} />
+        <Route path={`/photos/${weddingConfig.eventSlug}`} element={<EventUploadPage />} />
         <Route path="/photos/:eventCode" element={<EventUploadPage />} />
         <Route path="/owner" element={<Suspense fallback={<div style={styles.container}>Opening private collection…</div>}><OwnerPortal /></Suspense>} />
         <Route path="/photos/:eventCode/owner" element={<Suspense fallback={<div style={styles.container}>Opening private collection…</div>}><OwnerPortal /></Suspense>} />
