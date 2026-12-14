@@ -1,6 +1,6 @@
 export const weddingConfig = Object.freeze({
   coupleNames: 'Cloyd & Cyrin',
-  weddingDate: '2027-05-22',
+  weddingDate: '2026-12-19',
   eventSlug: 'cloyd-and-cyrin',
   heading: 'Through Your Eyes',
   description: 'Every photo tells a part of our story. Share yours with us!',

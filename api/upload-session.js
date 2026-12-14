@@ -55,7 +55,7 @@ async function createSession(accessToken, body) {
   const about = await drive(accessToken, '/about?fields=storageQuota(usageInDrive,usage,limit)')
   const used = Number(about.storageQuota?.usageInDrive || about.storageQuota?.usage || 0)
   if (Number.isFinite(budget) && used + size > budget) throw new Error('The wedding photo storage budget is full. Please try again later.')
-  const folderId = await submissionFolder(accessToken, body.submissionId)
+  const folderId = required('GOOGLE_DRIVE_FOLDER_ID')
   const metadata = { name: fileName, parents: [folderId], description: `Wedding Memories | Guest: ${clean(body.guestName, 120) || 'Anonymous'} | Message: ${clean(body.message, 500) || '—'} | Submission: ${clean(body.submissionId, 80)}`, appProperties: { submissionId: clean(body.submissionId, 80), deviceId: clean(body.deviceId, 100), originalName: fileName } }
   const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': contentType, 'X-Upload-Content-Length': String(size) }, body: JSON.stringify(metadata) })
   if (!response.ok) throw new Error('Google Drive could not create an upload session.')

@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { BrowserRouter, Routes, Route, useParams, Link } from 'react-router-dom'
 import { weddingConfig } from './weddingConfig'
 import { createUploadSession, getUploadQuota, putToDrive } from './uploadApi'
+import LedDisplay from './LedDisplay'
+import Admin from './Admin'
 import './App.css'
 
 const OwnerPortal = lazy(() => import('./OwnerPortal'))
@@ -207,7 +209,14 @@ function EventUploadPage() {
       if (target) {
         URL.revokeObjectURL(target.previewUrl)
       }
-      return prev.filter((p) => p.id !== id)
+      const next = prev.filter((p) => p.id !== id)
+      if (next.length === 0) {
+        setGuestName('')
+        setMessage('')
+        setBackendNotice('')
+        setUploadStage('landing')
+      }
+      return next
     })
   }
 
@@ -390,7 +399,6 @@ function EventUploadPage() {
 
     return (
       <div className="keepsake-upload-screen">
-        <button type="button" className="keepsake-back" onClick={handleBackToLanding} disabled={isUploading}>← Back</button>
         <header className="upload-screen-header">
           <img className="upload-screen-monogram" src={weddingConfig.monogramImage} alt={weddingConfig.monogram} />
           <p className="upload-screen-kicker">CLOYD &amp; CYRIN</p>
@@ -615,6 +623,9 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<EventUploadPage />} />
+        <Route path="/display" element={<LedDisplay mode="welcome" />} />
+        <Route path="/ledDisplay" element={<LedDisplay mode="welcome" />} />
+        <Route path="/admin" element={<Admin />} />
         <Route path={`/photos/${weddingConfig.eventSlug}`} element={<EventUploadPage />} />
         <Route path="/photos/:eventCode" element={<EventUploadPage />} />
         <Route path="/owner" element={<Suspense fallback={<div style={styles.container}>Opening private collection…</div>}><OwnerPortal /></Suspense>} />

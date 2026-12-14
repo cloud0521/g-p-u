@@ -37,9 +37,15 @@ npm run qr -- https://your-domain.com/photos/EVENTCODE wedding-qr.svg
 
 Keep the QR at least 5 cm wide, preserve its white margin, and test the printed proof from several phones before the wedding.
 
+## Private admin and LED control
+
+Set `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, and `DISPLAY_ACCESS_KEY` as server-only variables. Open `/admin` for the private dashboard. Pair the LED browser with `/display?displayKey=...`; the display key is not a Google credential.
+
+The dashboard recursively lists image files in the configured wedding folder and writes `display-state.json` into that same folder. The display polls that state and supports welcome, single-photo, slideshow, and blackout modes.
+
 ## Storage and Supabase note
 
-The API validates file type/size, applies a best-effort IP rate limit, checks the configurable 8 GB wedding budget, creates unique submission folders, and stores guest metadata in Drive file descriptions/app properties. Without a database, simultaneous requests can race slightly when enforcing the budget.
+The API validates file type/size, applies a best-effort IP rate limit, checks the configurable 8 GB wedding budget, uploads directly into the configured wedding folder, and stores guest metadata in Drive file descriptions/app properties. Without a database, simultaneous requests can race slightly when enforcing the budget.
 
 The guest upload path no longer calls Supabase Edge Functions, Supabase Storage, or Supabase database tables. The legacy owner portal and its Supabase integration remain until the owner gallery is migrated to Drive separately.
 # g-p-u

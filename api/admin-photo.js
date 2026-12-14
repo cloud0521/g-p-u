@@ -1,0 +1,3 @@
+import { requireAdmin } from './_auth.js'
+import { driveToken } from './_drive.js'
+export default async function handler(req,res){ if(!requireAdmin(req,res))return; const id=String(req.query?.id||''); if(!id)return res.status(400).end(); try{const token=await driveToken(); const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`,{headers:{Authorization:`Bearer ${token}`}}); if(!response.ok)throw new Error('Photograph unavailable.'); res.status(200).setHeader('Content-Type',response.headers.get('content-type')||'application/octet-stream').setHeader('Cache-Control','private, max-age=300'); return res.send(Buffer.from(await response.arrayBuffer()))}catch(error){return res.status(404).json({error:error.message})} }
